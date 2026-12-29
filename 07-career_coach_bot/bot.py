@@ -14,6 +14,7 @@ AI-консультант карьерного коуча Xenia Rokh (голый
   DATABASE_URL                            хранить заявки в Postgres/Supabase, а не в leads.json
 """
 
+import base64
 import datetime
 import json
 import os
@@ -246,21 +247,98 @@ def chat(message: str, history: list) -> str:
     return answer.strip() or f"Could you rephrase that, please? Or write to Xenia on WhatsApp: {WHATSAPP}"
 
 
-# ───────────────────────── 5. Gradio ─────────────────────────
-demo = gr.ChatInterface(
-    chat,
-    title="Xenia Rokh · Job Search Coach",
-    description=(
-        "AI assistant: ask about services and prices, or leave a request for a session. "
-        "If you leave a request, your name and contact are saved so that Xenia can get back to you."
-    ),
-    examples=[
-        "How much does it cost?",
-        "I need a new CV and help with LinkedIn. What do you recommend?",
-        "I'd like to book a session",
-    ],
-    cache_examples=False,
+# ───────────────────────── 5. Gradio: веб-чат в стиле Taplink ─────────────────────────
+PHOTO = os.path.join(HERE, "photo.jpg")
+with open(PHOTO, "rb") as f:
+    PHOTO_DATA = "data:image/jpeg;base64," + base64.b64encode(f.read()).decode()
+
+HEADER = f"""
+<div class="coach-header">
+  <img src="{PHOTO_DATA}" alt="Xenia Rokh">
+  <div class="coach-text">
+    <h1>Xenia Rokh</h1>
+    <p>Job search coach · AI assistant</p>
+  </div>
+  <a href="{WHATSAPP}" target="_blank" rel="noopener">WhatsApp</a>
+</div>"""
+
+GREETING = """### Hi! I'm Xenia's AI assistant 👋
+Looking for an English-speaking job in the Netherlands?
+Tell me where you are in your search, and I'll suggest where to start."""
+
+PRIVACY = (
+    '<p class="coach-note">You are chatting with an AI, and it can make mistakes. If you leave a request, '
+    "your name and contact are saved so that Xenia can get back to you.</p>"
 )
+
+# Текст на кнопке → что уходит в чат
+QUICK_REPLIES = {
+    "💶 Prices": "How much does it cost?",
+    "📄 Review my CV": "I'd like someone to review my CV. What do you recommend?",
+    "🧭 Where do I start?": "I don't know where to start with my job search. Can you help?",
+    "📅 Book a session": "I'd like to book a session",
+}
+
+THEME = gr.themes.Soft(
+    primary_hue="blue",
+    neutral_hue="slate",
+    # Системные шрифты: ничего не грузим с чужих серверов. Именно Font, на строках Gradio 6.34 падает
+    font=[gr.themes.Font(name) for name in ("Open Sans", "Segoe UI", "system-ui", "sans-serif")],
+)
+
+CSS = """
+.gradio-container { background: #d9e6ee !important; }
+.gradio-container > main, .gradio-container .main { max-width: 820px !important; margin: 0 auto !important; }
+.coach-header { display: flex; align-items: center; gap: 14px; }
+.coach-header img { width: 68px; height: 68px; border-radius: 50%; object-fit: cover; border: 3px solid #fff; flex: none; }
+.coach-text { flex: 1; min-width: 0; }
+.coach-header h1 { margin: 0; color: #0a3556; font: 700 26px/1.2 Merriweather, Georgia, serif; }
+.coach-header p { margin: 4px 0 0; color: #34566f; font-size: 14px; line-height: 1.35; }
+.coach-header a { flex: none; background: #14713a; color: #fff !important; font-weight: 600; font-size: 14px;
+                  padding: 10px 16px; border-radius: 10px; text-decoration: none; }
+.coach-header a:hover { background: #0f5a2e; }
+.coach-header a:focus-visible { outline: 3px solid #0a3556; outline-offset: 2px; }
+.coach-note { color: #34566f; font-size: 12px; text-align: center; margin: 0; }
+#coach-chat { background: #fff; border-radius: 16px; }
+#coach-chat h3 { color: #0a3556; font-family: Merriweather, Georgia, serif; }
+#coach-chat .placeholder-content { padding: 20px !important; box-sizing: border-box; }
+#coach-chat .examples { gap: 10px !important; padding: 0 !important; width: 100%; max-width: 560px; margin: 0 auto;
+                        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)) !important; }
+#coach-chat .example { background: #eef4f8 !important; border: 1px solid #b9cfdd !important; border-radius: 12px !important;
+                       padding: 14px !important; min-width: 0 !important; }
+#coach-chat .example, #coach-chat .example * { color: #0a3556 !important; font-weight: 600; }
+#coach-chat .example:hover { background: #d9e6ee !important; }
+#coach-chat .message.user { background: #0a3556 !important; border-color: #0a3556 !important; }
+#coach-chat .message.user, #coach-chat .message.user * { color: #fff !important; }
+#coach-chat .message.bot { background: #eef4f8 !important; border-color: #eef4f8 !important; }
+@media (max-width: 480px) {
+  .coach-header { gap: 10px; }
+  .coach-header img { width: 54px; height: 54px; }
+  .coach-header h1 { font-size: 21px; }
+  .coach-header p { font-size: 13px; }
+  .coach-header a { padding: 10px 12px; font-size: 13px; }
+}
+"""
+
+with gr.Blocks(title="Xenia Rokh · Job Search Coach") as demo:
+    gr.HTML(HEADER)
+    gr.ChatInterface(
+        chat,
+        chatbot=gr.Chatbot(
+            elem_id="coach-chat",
+            show_label=False,
+            height="62dvh",
+            min_height=380,
+            placeholder=GREETING,
+            avatar_images=(None, PHOTO),
+            buttons=[],
+        ),
+        textbox=gr.Textbox(placeholder="Type your question…", show_label=False, submit_btn=True, max_length=MAX_MESSAGE),
+        examples=list(QUICK_REPLIES.values()),
+        example_labels=list(QUICK_REPLIES),
+        cache_examples=False,
+    )
+    gr.HTML(PRIVACY)
 
 if __name__ == "__main__":
     if not os.getenv("GOOGLE_API_KEY"):
@@ -270,4 +348,9 @@ if __name__ == "__main__":
         server_name="0.0.0.0" if port else "127.0.0.1",
         server_port=int(port or 7861),
         inbrowser=not port,   # локально сразу открываем чат в браузере
+        theme=THEME,
+        css=CSS,
+        js="() => document.body.classList.remove('dark')",   # цвета рассчитаны на светлую тему
+        footer_links=[],
+        favicon_path=PHOTO,
     )
