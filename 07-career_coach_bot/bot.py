@@ -1,0 +1,273 @@
+"""
+AI-консультант карьерного коуча Xenia Rokh (голый код, без фреймворков)
+=======================================================================
+Паттерны:
+  1. База знаний  — факты из knowledge.txt попадают в системный промпт
+  2. Router       — classify(): price / booking / general, у каждого типа своё поведение
+  3. Tool Calling — record_lead(): модель сама вызывает функцию, когда собрала данные
+  4. Memory       — история разговора уходит в модель с каждым сообщением
+  5. Gradio       — веб-чат
+
+Переменные в .env (на хостинге — в Environment):
+  GOOGLE_API_KEY                          обязательно
+  TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID   уведомления о заявках в Telegram
+  DATABASE_URL                            хранить заявки в Postgres/Supabase, а не в leads.json
+"""
+
+import datetime
+import json
+import os
+import re
+import urllib.request
+
+import gradio as gr
+from dotenv import load_dotenv
+from openai import OpenAI, RateLimitError
+
+load_dotenv()
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MODEL = "gemini-3.5-flash-lite"
+WHATSAPP = "https://wa.me/31683284494"
+LEADS_FILE = os.path.join(HERE, "leads.json")   # уже в .gitignore: там личные данные клиентов
+MAX_HISTORY = 30        # сколько последних сообщений помнит бот
+MAX_MESSAGE = 4000      # защита от гигантских сообщений
+
+with open(os.path.join(HERE, "knowledge.txt"), encoding="utf-8") as f:
+    KNOWLEDGE = f.read()
+
+client = OpenAI(
+    api_key=os.getenv("GOOGLE_API_KEY") or "missing",
+    base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+    timeout=40,
+    max_retries=3,
+)
+
+
+def call_model(messages: list, **kwargs):
+    return client.chat.completions.create(model=MODEL, messages=messages, **kwargs).choices[0].message
+
+
+# ───────────────────────── 1. База знаний + роль ─────────────────────────
+BASE_PROMPT = f"""You are the friendly assistant of job search coach Xenia Rokh. You are an AI, not Xenia herself.
+Rules:
+- Reply in the language of the client's LAST message.
+- Use ONLY the facts below. If something is not there, say so honestly and offer to pass the question to Xenia.
+- Never promise a job, invent discounts, or confirm a date or time.
+- Be warm and brief: 2-5 sentences or a short list.
+
+FACTS:
+{KNOWLEDGE}"""
+
+# ───────────────────────── 2. Router ─────────────────────────
+# Для каждого типа вопроса — своя инструкция. Инструмент записи доступен только в booking.
+BEHAVIOUR = {
+    "price": """The client is asking about PRICES or packages.
+Name exact prices in euros. If their situation is clear, recommend ONE package and explain why in one sentence;
+if not, ask one short question to help them choose.""",
+    "booking": """The client wants to BOOK or leave a request.
+You need three things: name, contact (email, phone or Telegram @username), and the service they want.
+Look for them in the whole conversation; never ask again for what is already known, and never guess.
+- Something is missing: ask only for that.
+- Everything is known: call record_lead right away.
+- The conversation already contains a "✅" confirmation: do not record it again unless the client asks for a change.
+Never say a request is saved unless record_lead returned success.""",
+    "general": """The client has a GENERAL question.
+Answer it from the facts. When it fits naturally, mention the one service that would help, without pressure.""",
+}
+
+
+def classify(messages: list) -> str:
+    """Тип последнего сообщения. Смотрим на конец диалога: «Anna, anna@mail.com» само по себе
+    непонятно, но после вопроса «как вас зовут?» это запись."""
+    dialog = "\n".join(f"{m['role']}: {m['content'][:500]}" for m in messages[-5:])
+    answer = call_model([{"role": "user", "content": (
+        "Classify the LAST user message of this dialog. Reply with one word:\n"
+        "price - asks about cost, packages, what is included, which one to choose\n"
+        "booking - wants to book, sign up, leave a request or be contacted, or is giving details for it\n"
+        "general - anything else\n\n"
+        f"<dialog>\n{dialog}\n</dialog>"
+    )}]).content or ""
+    return next((kind for kind in BEHAVIOUR if kind in answer.lower()), "general")
+
+
+# ───────────────────────── 3. Tool Calling: заявка + уведомление ─────────────────────────
+RECORD_LEAD_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "record_lead",
+        "description": "Save the client's request and notify Xenia. Call only when name, contact and service are known.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Client's name, as they wrote it"},
+                "contact": {"type": "string", "description": "Email, phone or Telegram @username, exactly as written"},
+                "service": {"type": "string", "description": "Service or package from the facts"},
+                "comment": {"type": "string", "description": "Goal, situation or preferred time, if mentioned"},
+            },
+            "required": ["name", "contact", "service"],
+        },
+    },
+}
+
+
+def contact_problem(contact: str, user_text: str) -> str | None:
+    """Модель может ошибиться или выдумать контакт, поэтому проверяем его обычным кодом."""
+    digits = re.sub(r"\D", "", contact)
+    if re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", contact) or re.fullmatch(r"@\w{4,}", contact):
+        found = contact.lower() in user_text.lower()
+    elif 8 <= len(digits) <= 15:
+        found = digits in re.sub(r"\D", "", user_text)
+    else:
+        return "The contact is not a valid email, phone or @username. Ask the client for a correct one."
+    return None if found else "The client never wrote this contact. Ask them for it."
+
+
+def save_lead(lead: dict) -> None:
+    database_url = os.getenv("DATABASE_URL")
+    if database_url:
+        import psycopg2
+        conn = psycopg2.connect(database_url, connect_timeout=10)
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute(
+                    "CREATE TABLE IF NOT EXISTS coach_leads (id SERIAL PRIMARY KEY, name TEXT, contact TEXT, "
+                    "service TEXT, comment TEXT, created_at TIMESTAMPTZ DEFAULT NOW())"
+                )
+                # Закрываем таблицу от публичного ключа Supabase: внутри контакты людей
+                cur.execute("ALTER TABLE coach_leads ENABLE ROW LEVEL SECURITY")
+                cur.execute(
+                    "INSERT INTO coach_leads (name, contact, service, comment) VALUES (%s, %s, %s, %s)",
+                    (lead["name"], lead["contact"], lead["service"], lead["comment"]),
+                )
+        finally:
+            conn.close()
+        return
+
+    leads = []
+    if os.path.exists(LEADS_FILE):
+        with open(LEADS_FILE, encoding="utf-8") as f:
+            leads = json.load(f)
+    leads.append(lead)
+    # Сначала пишем рядом, потом подменяем: при сбое старые заявки не пропадут
+    with open(LEADS_FILE + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(leads, f, ensure_ascii=False, indent=2)
+    os.replace(LEADS_FILE + ".tmp", LEADS_FILE)
+
+
+def notify(lead: dict) -> bool:
+    """Сообщение в Telegram. False — не настроено или не дошло (заявка при этом уже сохранена)."""
+    token, chat_id = os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID")
+    if not token or not chat_id:
+        print("[notify] Telegram не настроен: заявка сохранена, но уведомление не отправлено")
+        return False
+    text = (f"🔔 Новая заявка\n\nИмя: {lead['name']}\nКонтакт: {lead['contact']}\n"
+            f"Услуга: {lead['service']}\nКомментарий: {lead['comment'] or '—'}")
+    request = urllib.request.Request(
+        f"https://api.telegram.org/bot{token}/sendMessage",
+        data=json.dumps({"chat_id": chat_id, "text": text}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status == 200
+    except Exception as e:
+        print(f"[notify] Telegram: ошибка {type(e).__name__} {getattr(e, 'code', '')}")
+        return False
+
+
+def record_lead(args: dict, user_text: str) -> tuple[dict, dict | None]:
+    """Возвращает (результат для модели, сохранённая заявка или None)."""
+    lead = {key: str(args.get(key) or "").strip()[:500] for key in ("name", "contact", "service", "comment")}
+    if not lead["name"] or not lead["service"]:
+        return {"error": "Name or service is missing. Ask the client."}, None
+    problem = contact_problem(lead["contact"], user_text)
+    if problem:
+        return {"error": problem}, None
+    lead["time"] = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+    try:
+        save_lead(lead)
+    except Exception as e:
+        print(f"[lead] не удалось сохранить: {type(e).__name__}: {e}")
+        return {"error": f"Saving failed. Apologise and ask the client to write on WhatsApp: {WHATSAPP}"}, None
+    print(f"[lead] заявка сохранена, уведомление отправлено: {notify(lead)}")
+    return {"success": True, "next_step": "Xenia will contact the client to agree on a time."}, lead
+
+
+# ───────────────────────── 4. Memory + сборка ответа ─────────────────────────
+def to_text(content) -> str:
+    """Gradio 6 отдаёт текст списком блоков, а модели нужна строка."""
+    if isinstance(content, list):
+        return "".join(b.get("text", "") for b in content if b.get("type") == "text")
+    return content or ""
+
+
+def chat(message: str, history: list) -> str:
+    dialog = [{"role": m["role"], "content": to_text(m["content"])} for m in history][-MAX_HISTORY:]
+    dialog.append({"role": "user", "content": message[:MAX_MESSAGE]})
+    user_text = "\n".join(m["content"] for m in dialog if m["role"] == "user")
+    saved = None
+
+    try:
+        kind = classify(dialog)
+        print(f"[router] {kind}")
+        messages = [{"role": "system", "content": f"{BASE_PROMPT}\n\nCURRENT TASK:\n{BEHAVIOUR[kind]}"}] + dialog
+        options = {"tools": [RECORD_LEAD_TOOL]} if kind == "booking" else {}
+
+        reply = call_model(messages, **options)
+        if reply.tool_calls:
+            messages.append(reply.model_dump(exclude_none=True))
+            for call in reply.tool_calls:
+                if saved:
+                    result = {"error": "Already saved."}
+                else:
+                    try:
+                        args = json.loads(call.function.arguments)
+                    except json.JSONDecodeError:
+                        args = {}
+                    result, saved = record_lead(args, user_text)
+                messages.append({"role": "tool", "tool_call_id": call.id, "content": json.dumps(result)})
+            # tool_choice="none": теперь модель должна ответить клиенту словами
+            reply = call_model(messages, tool_choice="none", **options)
+        # «✅» убираем из слов модели: этот знак ставит только код после сохранения
+        answer = (reply.content or "").replace("✅", "").strip()
+    except RateLimitError:
+        # У бесплатного Gemini есть лимит запросов в минуту
+        print("[error] лимит запросов Gemini исчерпан")
+        answer = "" if saved else f"I'm getting a lot of questions right now. Please try again in a minute, or write to Xenia on WhatsApp: {WHATSAPP}"
+    except Exception as e:
+        # Подробности — в лог, клиенту — понятный выход
+        print(f"[error] {type(e).__name__}: {e}")
+        answer = "" if saved else f"Sorry, I can't answer right now. Please write to Xenia on WhatsApp: {WHATSAPP}"
+
+    if saved:
+        # Подтверждение пишет код, а не модель: «✅» появляется только после реального сохранения
+        answer += f"\n\n✅ {saved['name']} · {saved['contact']} · {saved['service']}"
+    return answer.strip() or f"Could you rephrase that, please? Or write to Xenia on WhatsApp: {WHATSAPP}"
+
+
+# ───────────────────────── 5. Gradio ─────────────────────────
+demo = gr.ChatInterface(
+    chat,
+    title="Xenia Rokh · Job Search Coach",
+    description=(
+        "AI assistant: ask about services and prices, or leave a request for a session. "
+        "If you leave a request, your name and contact are saved so that Xenia can get back to you."
+    ),
+    examples=[
+        "How much does it cost?",
+        "I need a new CV and help with LinkedIn. What do you recommend?",
+        "I'd like to book a session",
+    ],
+    cache_examples=False,
+)
+
+if __name__ == "__main__":
+    if not os.getenv("GOOGLE_API_KEY"):
+        raise SystemExit("Нет GOOGLE_API_KEY: добавьте его в .env (на хостинге — в Environment).")
+    port = os.getenv("PORT")   # порт задаёт хостинг; локально чат доступен только на этом компьютере
+    demo.launch(
+        server_name="0.0.0.0" if port else "127.0.0.1",
+        server_port=int(port or 7861),
+        inbrowser=not port,   # локально сразу открываем чат в браузере
+    )
