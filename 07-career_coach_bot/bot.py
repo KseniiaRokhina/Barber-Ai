@@ -299,7 +299,7 @@ HEADER = f"""
 
 GREETING = """### Hi! I'm Xenia's AI assistant 👋
 Looking for an English-speaking job in the Netherlands?
-Tell me where you are in your search, and I'll suggest where to start."""
+What is the hardest part of your job search right now?"""
 
 PRIVACY = (
     '<p class="coach-note">You are chatting with an AI, and it can make mistakes. If you leave a request, '
@@ -308,9 +308,10 @@ PRIVACY = (
 
 # Текст на кнопке → что уходит в чат
 QUICK_REPLIES = {
+    "😕 My CV gets ignored": "I send my CV, but companies ignore it. What can I do?",
+    "🔎 I can't find English-speaking roles": "It's difficult to find English-speaking roles in the Netherlands. Can you help?",
+    "📭 I never get invited to interviews": "I apply for jobs, but I never get invited to interviews. What should I change?",
     "💶 Prices": "How much does it cost?",
-    "📄 Review my CV": "I'd like someone to review my CV. What do you recommend?",
-    "🧭 Where do I start?": "I don't know where to start with my job search. Can you help?",
     "📅 Book a session": "I'd like to book a session",
 }
 
