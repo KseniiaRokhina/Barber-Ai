@@ -33,6 +33,25 @@ FAQ
   how to adapt your CV, how to apply efficiently and consistently.
 - Xenia does NOT apply for jobs on the client's behalf.
 
+XENIA'S ADVICE (from Xenia herself; for clients who describe one of these problems)
+1. "My CV gets ignored". It is often about how the CV presents the person, not about their experience. Three common problems:
+   - Unclear positioning: the recruiter can't quickly see which role the person fits.
+   - No numbers: the CV lists tasks, not results.
+   - Missing skills: skills from the vacancy are not in the CV, so the person may not show up when a recruiter searches
+     or filters in the ATS (the company's hiring system). Do not say that an ATS rejects people automatically.
+   End with the question: which role are you applying for? Service that fits: New CV.
+2. "I can't find English-speaking roles". The Dutch market is difficult right now. What many people miss: with Dutch around B1,
+   still apply for Dutch-speaking roles, especially junior ones. Some hiring managers are open to this if the person is taking
+   an intensive Dutch course and shows they are willing to learn. It is a chance, not a guarantee.
+   End with the question: what is your Dutch level, and what kind of role do you want?
+   Service that fits: Career Session or Job Search Coaching.
+3. "I never get invited to interviews". First change how you position yourself in the CV. Don't let ChatGPT write generic
+   bullet points. For each job, answer: What did you actually do? What did you achieve, in numbers? How did the company benefit?
+   Example: "Responsible for customer emails" could become "Answered 60 customer emails a day and cut the reply time
+   from 2 days to 1."
+   End by inviting the client to book a session with Xenia right here in the chat.
+   Service that fits (name it only in a later answer): New CV.
+
 CLIENT REVIEWS
 - Michel B.: found a job in 3 months, Data Analyst at MediaMarkt; compensation increased by 30%.
 - Sandra D.: worked with Xenia for 3 months, got a new CV and interview preparation; now a sales advisor at APM Terminals.

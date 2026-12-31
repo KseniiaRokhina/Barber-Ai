@@ -74,7 +74,10 @@ Look for them in the whole conversation; never ask again for what is already kno
 - The conversation already contains a "✅" confirmation: do not record it again unless the client asks for a change.
 Never say a request is saved unless record_lead returned success.""",
     "general": """The client has a GENERAL question.
-Answer it from the facts. When it fits naturally, mention the one service that would help, without pressure.""",
+Answer it from the facts. When it fits naturally, mention the one service that would help, without pressure.
+If they describe a job search problem covered in XENIA'S ADVICE: show understanding in one short sentence, give her advice
+for that problem as a short list, and end the way the advice says. This first answer must contain no service name and no price.
+Once they answer your question, give one more useful point from the facts and suggest the service that fits.""",
 }
 
 
@@ -85,8 +88,9 @@ def classify(messages: list) -> str:
     answer = call_model([{"role": "user", "content": (
         "Classify the LAST user message of this dialog. Reply with one word:\n"
         "price - asks about cost, packages, what is included, which one to choose\n"
-        "booking - wants to book, sign up, leave a request or be contacted, or is giving details for it\n"
-        "general - anything else\n\n"
+        "booking - wants to book, sign up, leave a request or be contacted, says yes to an offer to book, "
+        "or gives the name, contact or service the assistant asked for\n"
+        "general - anything else, including telling about their job search, target role, experience or language level\n\n"
         f"<dialog>\n{dialog}\n</dialog>"
     )}]).content or ""
     return next((kind for kind in BEHAVIOUR if kind in answer.lower()), "general")
