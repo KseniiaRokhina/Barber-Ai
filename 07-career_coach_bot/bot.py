@@ -124,7 +124,25 @@ def contact_problem(contact: str, user_text: str) -> str | None:
     return None if found else "The client never wrote this contact. Ask them for it."
 
 
-def save_lead(lead: dict) -> None:
+def contact_key(contact: str) -> str:
+    """Один и тот же контакт, записанный по-разному («+31 6…» и «+316…»), даёт один ключ."""
+    contact = contact.strip().lower()
+    return contact if "@" in contact else re.sub(r"\D", "", contact)
+
+
+def merge_comment(new: dict, old_service: str, old_comment: str) -> str:
+    """При обновлении заявки ничего не теряем: прежняя услуга и комментарий остаются в тексте."""
+    parts = [new["comment"]]
+    if old_comment and old_comment not in new["comment"]:
+        parts.append(old_comment)
+    if old_service and old_service != new["service"]:
+        parts.append(f"earlier: {old_service}")
+    return " | ".join(part for part in parts if part)[:1000]
+
+
+def save_lead(lead: dict) -> bool:
+    """True — новая заявка. False — этот контакт уже писал за последние сутки, обновили его заявку."""
+    key = contact_key(lead["contact"])
     database_url = os.getenv("DATABASE_URL")
     if database_url:
         import psycopg2
@@ -137,32 +155,49 @@ def save_lead(lead: dict) -> None:
                 )
                 # Закрываем таблицу от публичного ключа Supabase: внутри контакты людей
                 cur.execute("ALTER TABLE coach_leads ENABLE ROW LEVEL SECURITY")
+                cur.execute("SELECT id, contact, service, comment FROM coach_leads "
+                            "WHERE created_at > NOW() - INTERVAL '24 hours' ORDER BY id DESC")
+                for lead_id, contact, service, comment in cur.fetchall():
+                    if contact_key(contact or "") == key:
+                        lead["comment"] = merge_comment(lead, service or "", comment or "")
+                        cur.execute("UPDATE coach_leads SET name = %s, service = %s, comment = %s WHERE id = %s",
+                                    (lead["name"], lead["service"], lead["comment"], lead_id))
+                        return False
                 cur.execute(
                     "INSERT INTO coach_leads (name, contact, service, comment) VALUES (%s, %s, %s, %s)",
                     (lead["name"], lead["contact"], lead["service"], lead["comment"]),
                 )
         finally:
             conn.close()
-        return
+        return True
 
     leads = []
     if os.path.exists(LEADS_FILE):
         with open(LEADS_FILE, encoding="utf-8") as f:
             leads = json.load(f)
-    leads.append(lead)
+    day_ago = datetime.datetime.now().astimezone() - datetime.timedelta(hours=24)
+    old = next((item for item in reversed(leads) if contact_key(item["contact"]) == key
+                and datetime.datetime.fromisoformat(item["time"]) > day_ago), None)
+    if old:
+        lead["comment"] = merge_comment(lead, old["service"], old["comment"])
+        old.update({field: lead[field] for field in ("name", "service", "comment")})
+    else:
+        leads.append(lead)
     # Сначала пишем рядом, потом подменяем: при сбое старые заявки не пропадут
     with open(LEADS_FILE + ".tmp", "w", encoding="utf-8") as f:
         json.dump(leads, f, ensure_ascii=False, indent=2)
     os.replace(LEADS_FILE + ".tmp", LEADS_FILE)
+    return old is None
 
 
-def notify(lead: dict) -> bool:
+def notify(lead: dict, is_new: bool = True) -> bool:
     """Сообщение в Telegram. False — не настроено или не дошло (заявка при этом уже сохранена)."""
     token, chat_id = os.getenv("TELEGRAM_BOT_TOKEN"), os.getenv("TELEGRAM_CHAT_ID")
     if not token or not chat_id:
         print("[notify] Telegram не настроен: заявка сохранена, но уведомление не отправлено")
         return False
-    text = (f"🔔 Новая заявка\n\nИмя: {lead['name']}\nКонтакт: {lead['contact']}\n"
+    title = "🔔 Новая заявка" if is_new else "✏️ Клиент изменил заявку"
+    text = (f"{title}\n\nИмя: {lead['name']}\nКонтакт: {lead['contact']}\n"
             f"Услуга: {lead['service']}\nКомментарий: {lead['comment'] or '—'}")
     request = urllib.request.Request(
         f"https://api.telegram.org/bot{token}/sendMessage",
@@ -187,11 +222,11 @@ def record_lead(args: dict, user_text: str) -> tuple[dict, dict | None]:
         return {"error": problem}, None
     lead["time"] = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     try:
-        save_lead(lead)
+        is_new = save_lead(lead)
     except Exception as e:
         print(f"[lead] не удалось сохранить: {type(e).__name__}: {e}")
         return {"error": f"Saving failed. Apologise and ask the client to write on WhatsApp: {WHATSAPP}"}, None
-    print(f"[lead] заявка сохранена, уведомление отправлено: {notify(lead)}")
+    print(f"[lead] {'новая' if is_new else 'обновлена'}, уведомление отправлено: {notify(lead, is_new)}")
     return {"success": True, "next_step": "Xenia will contact the client to agree on a time."}, lead
 
 
@@ -231,7 +266,7 @@ def chat(message: str, history: list) -> str:
             # tool_choice="none": теперь модель должна ответить клиенту словами
             reply = call_model(messages, tool_choice="none", **options)
         # «✅» убираем из слов модели: этот знак ставит только код после сохранения
-        answer = (reply.content or "").replace("✅", "").strip()
+        answer = re.sub(r"(?m)^\s*✅.*$", "", reply.content or "").replace("✅", "").strip()
     except RateLimitError:
         # У бесплатного Gemini есть лимит запросов в минуту
         print("[error] лимит запросов Gemini исчерпан")
