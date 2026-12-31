@@ -30,6 +30,7 @@ load_dotenv()
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODEL = "gemini-3.5-flash-lite"
 WHATSAPP = "https://wa.me/31683284494"
+MAIN_PAGE = "https://taplink.cc/xenia_rokh"
 LEADS_FILE = os.path.join(HERE, "leads.json")   # уже в .gitignore: там личные данные клиентов
 MAX_HISTORY = 30        # сколько последних сообщений помнит бот
 MAX_MESSAGE = 4000      # защита от гигантских сообщений
@@ -292,13 +293,16 @@ with open(PHOTO, "rb") as f:
     PHOTO_DATA = "data:image/jpeg;base64," + base64.b64encode(f.read()).decode()
 
 HEADER = f"""
+<a class="coach-back" href="{MAIN_PAGE}">← Back to main page</a>
 <div class="coach-header">
-  <img src="{PHOTO_DATA}" alt="Xenia Rokh">
-  <div class="coach-text">
-    <h1>Xenia Rokh</h1>
-    <p>Job search coach · AI assistant</p>
-  </div>
-  <a href="{WHATSAPP}" target="_blank" rel="noopener">WhatsApp</a>
+  <a class="coach-home" href="{MAIN_PAGE}" title="Back to main page">
+    <img src="{PHOTO_DATA}" alt="">
+    <div class="coach-text">
+      <h1>Xenia Rokh</h1>
+      <p>Job search coach · AI assistant</p>
+    </div>
+  </a>
+  <a class="coach-whatsapp" href="{WHATSAPP}" target="_blank" rel="noopener">WhatsApp</a>
 </div>"""
 
 GREETING = """### Hi! I'm Xenia's AI assistant 👋
@@ -330,14 +334,17 @@ CSS = """
 .gradio-container { background: #d9e6ee !important; }
 .gradio-container > main, .gradio-container .main { max-width: 820px !important; margin: 0 auto !important; }
 .coach-header { display: flex; align-items: center; gap: 14px; }
+.coach-back { display: inline-block; padding: 4px 0 10px; color: #0a3556 !important; font-size: 14px; text-decoration: none; }
+.coach-home { display: flex; justify-content: flex-start; text-align: left; padding: 0 !important; align-items: center; gap: 14px; flex: 1; min-width: 0; text-decoration: none; }
+.coach-back:hover, .coach-home:hover h1 { text-decoration: underline; }
 .coach-header img { width: 68px; height: 68px; border-radius: 50%; object-fit: cover; border: 3px solid #fff; flex: none; }
 .coach-text { flex: 1; min-width: 0; }
 .coach-header h1 { margin: 0; color: #0a3556; font: 700 26px/1.2 Merriweather, Georgia, serif; }
 .coach-header p { margin: 4px 0 0; color: #34566f; font-size: 14px; line-height: 1.35; }
-.coach-header a { flex: none; background: #14713a; color: #fff !important; font-weight: 600; font-size: 14px;
+.coach-whatsapp { flex: none; background: #14713a; color: #fff !important; font-weight: 600; font-size: 14px;
                   padding: 10px 16px; border-radius: 10px; text-decoration: none; }
-.coach-header a:hover { background: #0f5a2e; }
-.coach-header a:focus-visible { outline: 3px solid #0a3556; outline-offset: 2px; }
+.coach-whatsapp:hover { background: #0f5a2e; }
+.coach-back:focus-visible, .coach-header a:focus-visible { outline: 3px solid #0a3556; outline-offset: 2px; }
 .coach-note { color: #34566f; font-size: 12px; text-align: center; margin: 0; }
 #coach-chat { background: #fff; border-radius: 16px; }
 #coach-chat h3 { color: #0a3556; font-family: Merriweather, Georgia, serif; }
@@ -352,11 +359,11 @@ CSS = """
 #coach-chat .message.user, #coach-chat .message.user * { color: #fff !important; }
 #coach-chat .message.bot { background: #eef4f8 !important; border-color: #eef4f8 !important; }
 @media (max-width: 480px) {
-  .coach-header { gap: 10px; }
+  .coach-header, .coach-home { gap: 10px; }
   .coach-header img { width: 54px; height: 54px; }
   .coach-header h1 { font-size: 21px; }
   .coach-header p { font-size: 13px; }
-  .coach-header a { padding: 10px 12px; font-size: 13px; }
+  .coach-whatsapp { padding: 10px 12px; font-size: 13px; }
 }
 """
 
