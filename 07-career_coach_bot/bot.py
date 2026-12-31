@@ -266,7 +266,7 @@ def chat(message: str, history: list) -> str:
             # tool_choice="none": теперь модель должна ответить клиенту словами
             reply = call_model(messages, tool_choice="none", **options)
         # «✅» убираем из слов модели: этот знак ставит только код после сохранения
-        answer = re.sub(r"(?m)^\s*✅.*$", "", reply.content or "").replace("✅", "").strip()
+        answer = re.sub(r"(?m)^\s*✅.* · .*$", "", reply.content or "").replace("✅", "").strip()
     except RateLimitError:
         # У бесплатного Gemini есть лимит запросов в минуту
         print("[error] лимит запросов Gemini исчерпан")
